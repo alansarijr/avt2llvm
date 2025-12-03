@@ -48,7 +48,7 @@ make install
 
 3. **Verify RetDec is installed**:
    ```bash
-   retdec-decompiler --help
+   retdec --help
    ```
 
 ## Usage
