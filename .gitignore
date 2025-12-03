@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+venv/
+.env
+.venv/
+
+# System
+.DS_Store
+
+# Project Specific - Generated Content
+uploads/
+samples/
+
+# Build Artifacts (C/C++ and LLVM)
+*.bin
+*.o
+*.so
+*.dylib
+*.exe
+
+# RetDec and Pipeline Outputs
+*.ll
+*.bc
+*.dsm
+*.json
+# Exclude .json only if it looks like a RetDec artifact (usually has specific names, but *.json is safe if no config files are json)
+# To be safer, we can be more specific if needed, but for now *.json covers RetDec outputs.
+# If the user has config.json, we might want to unignore it. 
+# Checking file list: no config.json found.
+
+# Specific RetDec artifacts often follow patterns like:
+# *.c.backend.ll
+# *.c.frontend.dsm
