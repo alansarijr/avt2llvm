@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LLVM IR Pipeline</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+    <header>
+        <h1>⚡ LLVM IR Pipeline</h1>
+        <div class="text-small text-muted">v1.0</div>
+    </header>
+
+    <div class="main-container">
+        <!-- Left Panel: Controls -->
+        <div class="panel-left">
+
+            <!-- Sample Generation -->
+            <div class="section">
+                <div class="section-title">Samples</div>
+                <button class="btn btn-secondary" onclick="generateSample('hello_world')">
+                    Generate Hello World
+                </button>
+                <button class="btn btn-secondary" onclick="generateSample('buffer_overflow')">
+                    Generate Buffer Overflow
+                </button>
+            </div>
+
+            <!-- File Upload -->
+            <div class="section">
+                <div class="section-title">Input</div>
+
+                <div class="radio-group">
+                    <label class="radio-label">
+                        <input type="radio" name="fileType" value="c" checked>
+                        C Source Code (.c)
+                    </label>
+                    <label class="radio-label">
+                        <input type="radio" name="fileType" value="binary">
+                        Binary Executable
+                    </label>
+                </div>
+
+                <div class="file-input-wrapper">
+                    <div class="file-drop-zone" id="uploadArea">
+                        <div>Click or Drag File Here</div>
+                    </div>
+                    <input type="file" id="fileInput" accept=".c,.bin,.out,.exe" class="hidden">
+                    <div id="fileInfo" class="file-info hidden"></div>
+                </div>
+
+                <button class="btn btn-primary" id="processBtn" onclick="processFile()" disabled>
+                    Run Pipeline
+                </button>
+            </div>
+
+            <!-- Downloads -->
+            <div class="section hidden" id="downloadSection">
+                <div class="section-title">Downloads</div>
+                <button class="btn btn-secondary" onclick="downloadFile('preprocessed')">
+                    Download Preprocessed IR
+                </button>
+                <button class="btn btn-secondary" onclick="downloadFile('raw_ir')">
+                    Download Raw IR
+                </button>
+                <button class="btn btn-secondary hidden" id="downloadBinaryBtn" onclick="downloadFile('binary')">
+                    Download Binary
+                </button>
+            </div>
+
+        </div>
+
+        <!-- Right Panel: Results -->
+        <div class="panel-right">
+            <!-- Status Bar -->
+            <div class="status-bar">
+                <div class="status-indicator" id="statusIndicator"></div>
+                <div id="statusText">Ready</div>
+            </div>
+
+            <!-- Code Viewer -->
+            <div class="code-viewer-container">
+                <div class="code-toolbar">
+                    <span class="text-small text-muted" id="viewerTitle">Output Viewer</span>
+                    <button class="btn btn-secondary" style="width: auto; padding: 0.2rem 0.8rem; font-size: 0.8rem;"
+                        onclick="toggleRawIR()" id="toggleViewBtn" disabled>
+                        Show Raw IR
+                    </button>
+                </div>
+                <div class="code-content">
+                    <pre id="codeOutput">// Output will appear here...</pre>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let currentFile = null;
+        let currentFileType = 'c';
+        let currentRequestId = null;
+        let rawIRContent = '';
+        let preprocessedContent = '';
+        let showingRaw = false;
+
+        // File upload handling
+        const uploadArea = document.getElementById('uploadArea');
+        const fileInput = document.getElementById('fileInput');
+        const processBtn = document.getElementById('processBtn');
+        const fileInfo = document.getElementById('fileInfo');
+
+        uploadArea.addEventListener('click', () => fileInput.click());
+
+        uploadArea.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadArea.classList.add('drag-over');
+        });
+
+        uploadArea.addEventListener('dragleave', () => {
+            uploadArea.classList.remove('drag-over');
+        });
+
+        uploadArea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadArea.classList.remove('drag-over');
+            if (e.dataTransfer.files.length > 0) {
+                handleFileSelect(e.dataTransfer.files[0]);
+            }
+        });
+
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) {
+                handleFileSelect(e.target.files[0]);
+            }
+        });
+
+        document.querySelectorAll('input[name="fileType"]').forEach(radio => {
+            radio.addEventListener('change', (e) => {
+                currentFileType = e.target.value;
+                updateFileInputAccept();
+            });
+        });
+
+        function updateFileInputAccept() {
+            fileInput.accept = currentFileType === 'c' ? '.c' : '.bin,.out,.exe,';
+        }
+
+        function handleFileSelect(file) {
+            currentFile = file;
+            fileInfo.textContent = `Selected: ${file.name} (${formatFileSize(file.size)})`;
+            fileInfo.classList.remove('hidden');
+            processBtn.disabled = false;
+            setStatus('Ready to process', 'ready');
+        }
+
+        function formatFileSize(bytes) {
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(2) + ' KB';
+            return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+        }
+
+        function setStatus(msg, type) {
+            const indicator = document.getElementById('statusIndicator');
+            const text = document.getElementById('statusText');
+
+            indicator.className = 'status-indicator';
+            if (type) indicator.classList.add(type);
+
+            text.textContent = msg;
+        }
+
+        async function generateSample(type) {
+            try {
+                setStatus('Generating sample...', 'processing');
+
+                const response = await fetch('/api/generate-sample', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ type })
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    currentRequestId = data.request_id;
+                    currentFileType = 'c';
+                    document.querySelector('input[name="fileType"][value="c"]').checked = true;
+
+                    fileInfo.textContent = `Generated: ${data.filename}`;
+                    fileInfo.classList.remove('hidden');
+
+                    // Show source code
+                    document.getElementById('codeOutput').textContent = data.content;
+                    document.getElementById('viewerTitle').textContent = data.filename;
+
+                    setStatus('Sample generated. Running pipeline...', 'processing');
+                    processGeneratedFile(data.path, data.request_id);
+                } else {
+                    setStatus('Error: ' + data.error, 'error');
+                }
+            } catch (error) {
+                setStatus('Error: ' + error.message, 'error');
+            }
+        }
+
+        async function processFile() {
+            if (!currentFile && !currentRequestId) return;
+
+            try {
+                processBtn.disabled = true;
+                setStatus('Uploading...', 'processing');
+
+                let filePath, requestId;
+
+                if (currentFile) {
+                    const formData = new FormData();
+                    formData.append('file', currentFile);
+                    formData.append('type', currentFileType);
+
+                    const response = await fetch('/api/upload', {
+                        method: 'POST',
+                        body: formData
+                    });
+
+                    const data = await response.json();
+                    if (!data.success) throw new Error(data.error);
+
+                    filePath = data.path;
+                    requestId = data.request_id;
+                }
+
+                await runPipeline(filePath, requestId);
+
+            } catch (error) {
+                setStatus('Error: ' + error.message, 'error');
+                processBtn.disabled = false;
+            }
+        }
+
+        async function processGeneratedFile(filePath, requestId) {
+            try {
+                processBtn.disabled = true;
+                await runPipeline(filePath, requestId);
+            } catch (error) {
+                setStatus('Error: ' + error.message, 'error');
+                processBtn.disabled = false;
+            }
+        }
+
+        async function runPipeline(filePath, requestId) {
+            currentRequestId = requestId;
+            setStatus('Processing pipeline (Compile -> RetDec -> Preprocess)...', 'processing');
+
+            const response = await fetch('/api/process', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    path: filePath,
+                    type: currentFileType,
+                    request_id: requestId
+                })
+            });
+
+            const data = await response.json();
+
+            if (data.success) {
+                setStatus('Pipeline completed successfully', 'success');
+
+                preprocessedContent = data.preprocessed_content;
+                rawIRContent = data.raw_ir_content;
+
+                document.getElementById('codeOutput').textContent = preprocessedContent;
+                document.getElementById('viewerTitle').textContent = 'Preprocessed LLVM IR';
+                document.getElementById('toggleViewBtn').disabled = false;
+                document.getElementById('downloadSection').classList.remove('hidden');
+
+                const binBtn = document.getElementById('downloadBinaryBtn');
+                if (currentFileType === 'c') binBtn.classList.remove('hidden');
+                else binBtn.classList.add('hidden');
+
+            } else {
+                setStatus('Error: ' + data.error, 'error');
+            }
+
+            processBtn.disabled = false;
+        }
+
+        function toggleRawIR() {
+            showingRaw = !showingRaw;
+            const codeOutput = document.getElementById('codeOutput');
+            const toggleBtn = document.getElementById('toggleViewBtn');
+            const title = document.getElementById('viewerTitle');
+
+            if (showingRaw) {
+                codeOutput.textContent = rawIRContent;
+                toggleBtn.textContent = 'Show Preprocessed IR';
+                title.textContent = 'Raw LLVM IR';
+            } else {
+                codeOutput.textContent = preprocessedContent;
+                toggleBtn.textContent = 'Show Raw IR';
+                title.textContent = 'Preprocessed LLVM IR';
+            }
+        }
+
+        function downloadFile(fileType) {
+            if (!currentRequestId) return;
+            window.location.href = `/api/download/${currentRequestId}/${fileType}`;
+        }
+    </script>
+</body>
+
+</html>
